@@ -61,12 +61,13 @@ describe('tasks-mcp server', () => {
   });
 
   it('get_task aggregates task, subtasks and pull requests, tolerating a missing git integration', async () => {
-    const { call } = await setup({
+    const { call, calls } = await setup({
       'GET /v1/tasks/PROJ-12': () => ({ json: TASK }),
       'GET /v1/tasks/t1/subtasks': () => ({ json: [{ id: 't2', itemKey: 'PROJ-13', title: 'Sub', status: 'Doing', subState: 'Ready' }] }),
       'GET /v1/tasks/t1/pull-requests': () => ({ status: 403, json: { error: 'Access denied.' } }),
     });
     const { data } = await call('get_task', { key: 'PROJ-12' });
+    expect(calls.find((c) => c.path === '/v1/tasks/t1/subtasks')!.query.projectId).toBe('p1'); // required by the API
     expect(data.key).toBe('PROJ-12');
     expect(data.priority).toBe('A1');
     expect(data.subtasks[0].key).toBe('PROJ-13');
@@ -84,17 +85,35 @@ describe('tasks-mcp server', () => {
     const { data } = await call('list_tasks', { project: 'proj', state: 'doing', assignee: 'me', query: 'login, now' });
     expect(data.count).toBe(1);
     const tasksCall = calls.find((c) => c.path === '/v1/tasks')!;
-    expect(tasksCall.query.filter).toBe('projectId:eq:p1,stateId:eq:s1,assigneeId:eq:u1,title:contains:login  now');
+    expect(tasksCall.query.projectId).toBe('p1'); // required query parameter of GET /tasks
+    expect(tasksCall.query.filter).toBe('stateId:eq:s1,assigneeId:eq:u1,title:contains:login  now');
+  });
+
+  it('list_tasks needs a project (argument or default)', async () => {
+    const none = await setup({ 'GET /v1/projects': () => ({ json: PROJECTS }) });
+    const res = await none.call('list_tasks', {});
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain('project');
+
+    const withDefault = await setup({ 'GET /v1/projects': () => ({ json: PROJECTS }), 'GET /v1/tasks': () => ({ json: [] }) }, { defaultProject: 'PROJ' });
+    expect((await withDefault.call('list_tasks', {})).isError).toBe(false);
   });
 
   it('update_task maps fields, resolves "me" and rejects empty updates', async () => {
+    let current: Record<string, any> = { ...TASK };
     const { call, calls } = await setup({
       'GET /v1/users/me': () => ({ json: { id: 'u1' } }),
-      'PATCH /v1/tasks/PROJ-12': (_u, body) => ({ json: { ...TASK, ...body, status: body.status ?? TASK.status } }),
+      'PATCH /v1/tasks/PROJ-12': (_u, body) => {
+        current = { ...current, ...body, status: body.status ?? current.status };
+        return { json: current };
+      },
     });
     const res = await call('update_task', { key: 'PROJ-12', status: 'Review', subState: 'In Progress', assignee: 'me' });
     expect(res.data.status).toBe('Review');
-    expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ status: 'Review', subState: 'In Progress', assigneeId: 'u1' });
+    expect(res.data.subState).toBe('In Progress');
+    // The API resets subState when the state changes, so the state goes first and the subState in a second PATCH.
+    const patches = calls.filter((c) => c.method === 'PATCH').map((c) => c.body);
+    expect(patches).toEqual([{ status: 'Review', assigneeId: 'u1' }, { subState: 'In Progress' }]);
 
     const empty = await call('update_task', { key: 'PROJ-12' });
     expect(empty.isError).toBe(true);
@@ -135,6 +154,7 @@ describe('tasks-mcp server', () => {
 
     const s = await call('create_task', { title: 'Child', parent: 'PROJ-12' });
     expect(s.data.key).toBe('PROJ-100');
+    expect(calls.find((c) => c.path === '/v1/tasks/t1/subtasks')!.query.projectId).toBe('p1'); // required by the API
   });
 
   it('turns API errors into readable tool errors, without leaking the token', async () => {

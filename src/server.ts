@@ -112,10 +112,10 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
     'list_tasks',
     {
       title: 'List tasks',
-      description: 'Find tasks. Filter by project, workflow state name, assignee (use "me") and/or text in the title.',
+      description: 'Find tasks of a project. Filter by workflow state name, assignee (use "me") and/or text in the title.',
       inputSchema: {
-        project: z.string().optional().describe('Project prefix, name or id.'),
-        state: z.string().optional().describe('Workflow state name (requires a project).'),
+        project: z.string().optional().describe('Project prefix, name or id (defaults to the configured default project).'),
+        state: z.string().optional().describe('Workflow state name.'),
         assignee: z.string().optional().describe('User id, or "me".'),
         query: z.string().optional().describe('Text contained in the title.'),
         limit: z.number().int().min(1).max(200).default(50),
@@ -124,10 +124,9 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
     },
     guard(async ({ project, state, assignee, query, limit }) => {
       const p = await resolveProject(project);
+      if (!p) throw new Error('Specify "project" (prefix, name or id) — no default project configured.');
       const filters: string[] = [];
-      if (p) filters.push(`projectId:eq:${p.id}`);
       if (state) {
-        if (!p) throw new Error('Filtering by "state" requires a project.');
         const states = await client.get<Json[]>(`/projects/${p.id}/task-states`);
         const match = states.find((s) => String(s.name).toLowerCase() === state.toLowerCase());
         if (!match) throw new Error(`State "${state}" not found. Available: ${states.map((s) => s.name).join(', ')}.`);
@@ -136,7 +135,7 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
       if (assignee) filters.push(`assigneeId:eq:${assignee === 'me' ? (await currentUser()).id : assignee}`);
       if (query) filters.push(`title:contains:${query.replace(/[,:]/g, ' ')}`);
 
-      const tasks = await client.get<Json[]>('/tasks', { filter: filters.join(','), limit });
+      const tasks = await client.get<Json[]>('/tasks', { projectId: p.id, filter: filters.join(','), limit });
       return { count: tasks.length, tasks: tasks.map(summarizeTask) };
     }),
   );
@@ -152,7 +151,7 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
     guard(async ({ key }) => {
       const task = await getTask(key);
       const [subtasks, pullRequests] = await Promise.all([
-        client.get<Json[]>(`/tasks/${task.id}/subtasks`).catch(() => [] as Json[]),
+        client.get<Json[]>(`/tasks/${task.id}/subtasks`, { projectId: task.projectId }),
         // Git integration may be unavailable or not configured — that is not an error here.
         client.get<Json[]>(`/tasks/${task.id}/pull-requests`).catch(() => [] as Json[]),
       ]);
@@ -198,8 +197,14 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
         const body: Json = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
         if (assignee !== undefined) body.assigneeId = assignee === 'me' ? (await currentUser()).id : assignee;
         if (Object.keys(body).length === 0) throw new Error('Nothing to update: provide at least one field.');
-        const task = await client.patch<Json>(`/tasks/${encodeURIComponent(key)}`, body);
-        return summarizeTask(task);
+        const path = `/tasks/${encodeURIComponent(key)}`;
+        // The API resets subState to "Ready" whenever the state changes, so apply the state first and the subState after.
+        if (body.status !== undefined && body.subState !== undefined) {
+          const { subState, ...rest } = body;
+          await client.patch<Json>(path, rest);
+          return summarizeTask(await client.patch<Json>(path, { subState }));
+        }
+        return summarizeTask(await client.patch<Json>(path, body));
       }),
     );
 
@@ -252,11 +257,11 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
         const assigneeId = assignee === undefined ? undefined : assignee === 'me' ? (await currentUser()).id : assignee;
         if (parent) {
           const parentTask = await getTask(parent);
-          const sub = await client.post<Json>(`/tasks/${parentTask.id}/subtasks`, {
-            title,
-            ...(description ? { description } : {}),
-            ...(assigneeId ? { assigneeId } : {}),
-          });
+          const sub = await client.post<Json>(
+            `/tasks/${parentTask.id}/subtasks`,
+            { title, ...(description ? { description } : {}), ...(assigneeId ? { assigneeId } : {}) },
+            { projectId: parentTask.projectId },
+          );
           return summarizeTask(sub);
         }
         const p = await resolveProject(project);

@@ -74,8 +74,8 @@ export class TasksClient {
   get<T = unknown>(path: string, query?: RequestOptions['query']): Promise<T> {
     return this.request<T>('GET', path, { query });
   }
-  post<T = unknown>(path: string, body: unknown): Promise<T> {
-    return this.request<T>('POST', path, { body });
+  post<T = unknown>(path: string, body: unknown, query?: RequestOptions['query']): Promise<T> {
+    return this.request<T>('POST', path, { body, query });
   }
   patch<T = unknown>(path: string, body: unknown): Promise<T> {
     return this.request<T>('PATCH', path, { body });
