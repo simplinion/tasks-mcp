@@ -1,0 +1,35 @@
+{
+  "name": "@simplinion/tasks-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets AI agents (Claude Code, Codex, opencode, ...) work with Simplinion Tasks",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tasks-mcp": "dist/index.js"
+  },
+  "main": "dist/server.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}
