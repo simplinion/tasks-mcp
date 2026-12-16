@@ -15,7 +15,6 @@ export function summarizeTask(task: Json): Json {
     priority: priorityLabel(task.priority),
     assigneeId: task.assigneeId ?? null,
     deadline: task.deadline ?? null,
-    isCompleted: Boolean(task.isCompleted),
     projectId: task.projectId ?? null,
   };
 }
