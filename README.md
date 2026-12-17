@@ -80,6 +80,7 @@ env = { TASKS_API_URL = "https://api.example.com/v1", TASKS_API_TOKEN = "stk_...
 | `log_time` | log minutes on a task |
 | `create_task` | new task, or a subtask with `parent` |
 | `link_pull_request` | link a PR by URL (normally automatic) |
+| `propose_closure` | (agent tokens) propose closing a task straight as Done/Rejected; the creator confirms |
 
 There is also a prompt, **`work-on-task`** (`key`), that walks an agent through the whole flow above.
 
