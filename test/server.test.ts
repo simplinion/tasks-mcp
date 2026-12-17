@@ -49,9 +49,10 @@ describe('tasks-mcp server', () => {
     const ro = await setup({}, { readOnly: true });
     const names = async (c: Client) => (await c.listTools()).tools.map((t) => t.name);
     expect(await names(rw.client)).toContain('update_task');
+    expect(await names(rw.client)).toContain('propose_closure');
     const readOnlyNames = await names(ro.client);
     expect(readOnlyNames).toContain('get_task');
-    for (const w of ['update_task', 'add_comment', 'log_time', 'create_task', 'link_pull_request']) expect(readOnlyNames).not.toContain(w);
+    for (const w of ['update_task', 'add_comment', 'log_time', 'create_task', 'link_pull_request', 'propose_closure']) expect(readOnlyNames).not.toContain(w);
   });
 
   it('sends the bearer token and normalises the base URL', async () => {
@@ -171,6 +172,90 @@ describe('tasks-mcp server', () => {
     const res = await call('list_task_states', { project: 'ZZZ' });
     expect(res.isError).toBe(true);
     expect(res.text).toContain('PROJ (Demo)');
+  });
+
+  describe('propose_closure (SIMPL-195)', () => {
+    const PROPOSAL = { id: 'cp1', taskId: 't1', target: 'done', status: 'pending', reason: 'Merged in PR #123', evidence: ['PR #123'] };
+
+    it('requires key, target (done | rejected) and reason, and says that the creator confirms', async () => {
+      const { client } = await setup({});
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'propose_closure')!;
+      expect(tool, 'propose_closure is not registered').toBeDefined();
+      expect(tool.inputSchema.required).toEqual(expect.arrayContaining(['key', 'target', 'reason']));
+      expect(tool.inputSchema.required).not.toContain('evidence');
+      expect((tool.inputSchema.properties as any).target.enum).toEqual(['done', 'rejected']);
+      expect(tool.description).toMatch(/creator/i);
+      expect(tool.description).toMatch(/confirm/i);
+    });
+
+    it('resolves the task and posts the proposal to it, answering with the pending proposal', async () => {
+      const { call, calls } = await setup({
+        'GET /v1/tasks/PROJ-12': () => ({ json: TASK }),
+        'POST /v1/tasks/t1/closure-proposals': () => ({ status: 201, json: PROPOSAL }),
+      });
+      const res = await call('propose_closure', { key: 'PROJ-12', target: 'done', reason: 'Merged in PR #123', evidence: ['PR #123'] });
+      expect(res.isError).toBe(false);
+      expect(res.data).toMatchObject({ id: 'cp1', target: 'done', status: 'pending', task: 'PROJ-12' });
+      expect(typeof res.data.note).toBe('string');
+      expect(calls.at(-1)).toMatchObject({ method: 'POST', path: '/v1/tasks/t1/closure-proposals', body: { target: 'done', reason: 'Merged in PR #123', evidence: ['PR #123'] } });
+    });
+
+    it('proposes Rejected and leaves evidence out when there is none', async () => {
+      const { call, calls } = await setup({
+        'GET /v1/tasks/PROJ-12': () => ({ json: TASK }),
+        'POST /v1/tasks/t1/closure-proposals': () => ({ status: 201, json: { ...PROPOSAL, target: 'rejected' } }),
+      });
+      const res = await call('propose_closure', { key: 'PROJ-12', target: 'rejected', reason: 'Duplicate of PROJ-13' });
+      expect(res.data.target).toBe('rejected');
+      expect(calls.at(-1)!.body).toEqual({ target: 'rejected', reason: 'Duplicate of PROJ-13' });
+    });
+
+    it('refuses another target before calling the API', async () => {
+      const { call, calls } = await setup({ 'GET /v1/tasks/PROJ-12': () => ({ json: TASK }) });
+      const res = await call('propose_closure', { key: 'PROJ-12', target: 'review', reason: 'x' });
+      expect(res.isError).toBe(true);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    });
+
+    it.each([
+      [409, 'This task already has an open closure proposal.'],
+      [409, 'The task is already finished.'],
+      [422, 'The project has no Done state.'],
+    ])('turns the refusal %i of the API into a readable tool error: %s', async (status, error) => {
+      const { call } = await setup({
+        'GET /v1/tasks/PROJ-12': () => ({ json: TASK }),
+        'POST /v1/tasks/t1/closure-proposals': () => ({ status, json: { error } }),
+      });
+      const res = await call('propose_closure', { key: 'PROJ-12', target: 'done', reason: 'x' });
+      expect(res.isError).toBe(true);
+      expect(res.text).toContain(String(status));
+      expect(res.text).toContain(error);
+      expect(res.text).not.toContain('stk_secret');
+    });
+
+    it('explains that only agents propose when the token belongs to a person (403)', async () => {
+      const { call } = await setup({
+        'GET /v1/tasks/PROJ-12': () => ({ json: TASK }),
+        'POST /v1/tasks/t1/closure-proposals': () => ({ status: 403, json: { error: 'Only agents propose closures.' } }),
+      });
+      const res = await call('propose_closure', { key: 'PROJ-12', target: 'done', reason: 'x' });
+      expect(res.isError).toBe(true);
+      expect(res.text).toContain('403');
+      expect(res.text).toContain('Only agents propose closures.');
+    });
+
+    it('is not offered in read-only mode', async () => {
+      const { client } = await setup({}, { readOnly: true });
+      expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('propose_closure');
+    });
+  });
+
+  it('tells the work-on-task prompt to propose a closure instead of implementing what is done or pointless', async () => {
+    const { client } = await setup({});
+    const prompt = await client.getPrompt({ name: 'work-on-task', arguments: { key: 'PROJ-12' } });
+    const text = (prompt.messages[0]!.content as { text: string }).text;
+    expect(text).toContain('propose_closure');
+    expect(text).toMatch(/already (done|implemented)|nothing (is )?left|no longer needed/i);
   });
 
   it('serves the work-on-task prompt', async () => {
