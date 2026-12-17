@@ -209,6 +209,39 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
     );
 
     server.registerTool(
+      'propose_closure',
+      {
+        title: 'Propose closing a task',
+        description:
+          'Propose closing a task straight as Done (the work is already done) or Rejected (the task has no reason to exist), ' +
+          'skipping the rest of the workflow. Nothing changes until the creator of the task confirms it in Tasks, so give a ' +
+          'reason and evidence (PRs, files, tasks). Only for agent tokens; people close tasks directly with update_task.',
+        inputSchema: {
+          key: z.string(),
+          target: z.enum(['done', 'rejected']),
+          reason: z.string().min(1).max(4000).describe('Why the task can be closed.'),
+          evidence: z.array(z.string().max(300)).max(8).optional().describe('Up to 8 short pointers: PR links, file:line, task keys.'),
+        },
+        annotations: WRITE,
+      },
+      guard(async ({ key, target, reason, evidence }) => {
+        const task = await getTask(key);
+        const proposal = await client.post<Json>(`/tasks/${task.id}/closure-proposals`, {
+          target,
+          reason,
+          ...(evidence && evidence.length > 0 ? { evidence } : {}),
+        });
+        return {
+          id: proposal.id,
+          target: proposal.target ?? target,
+          status: proposal.status ?? 'pending',
+          task: task.itemKey ?? task.id,
+          note: 'Proposal sent. The creator of the task confirms or refuses it in Tasks; the task stays unchanged until then.',
+        };
+      }),
+    );
+
+    server.registerTool(
       'add_comment',
       {
         title: 'Comment on task',
@@ -314,6 +347,7 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
               `2. Call update_task with subState "In Progress".`,
               `3. Create a branch named "${key}-<short-slug>" and implement the task, following the repository's conventions. Run the tests.`,
               `4. Open a pull request whose title starts with "${key}: " so it links to the task automatically.`,
+              `If the task turns out to be already done (already implemented or merged) or no longer needed, do not implement it: call propose_closure with target "done" or "rejected", a reason and evidence, and stop. The creator confirms.`,
               `5. Add a short comment on the task summarising what you did and anything a reviewer should know. Do not mark the task Done yourself — merging the PR moves it on.`,
             ].join('\n'),
           },
