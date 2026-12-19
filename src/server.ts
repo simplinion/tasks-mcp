@@ -182,7 +182,8 @@ export function createServer(client: TasksClient, options: ServerOptions = {}): 
         title: 'Update task',
         description:
           'Change a task. status = workflow state name (see list_task_states); subState = progress inside the state ' +
-          '(In Progress when you start, Blocked when you need a human, Done when finished). Only provided fields change.',
+          '(In Progress when you start, Blocked when you need a human, Done when finished). Only provided fields change. ' +
+          'Changing the state (status, or subState Done which advances it) removes the assignee unless you pass assignee in the same call.',
         inputSchema: {
           key: z.string(),
           title: z.string().min(1).optional(),
