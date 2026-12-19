@@ -75,7 +75,7 @@ env = { TASKS_API_URL = "https://api.example.com/v1", TASKS_API_TOKEN = "stk_...
 | `list_tasks` | filter by project, state name, assignee (`me`), title text |
 | `get_task` | description, checklist, recent comments, subtasks, linked PRs |
 | `list_pull_requests` | PRs linked to a task with state and CI status |
-| `update_task` | title, description, `status` (state name), `subState` (Ready / In Progress / Blocked / Done), assignee |
+| `update_task` | title, description, `status` (state name), `subState` (Ready / In Progress / Blocked / Done), assignee (a state change clears the assignee unless `assignee` is given) |
 | `add_comment` | report results or ask a human a question |
 | `log_time` | log minutes on a task |
 | `create_task` | new task, or a subtask with `parent` |
